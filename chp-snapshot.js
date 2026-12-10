@@ -1,4 +1,4 @@
-const endpoint = 'https://raw.githubusercontent.com/sword0628/mountain-high-dashboard/refs/heads/chp-data/chp.json';
+const endpoint = 'https://raw.githubusercontent.com/sword0628/mountain-high-dashboard/chp-data/chp.json';
 const cacheKey = 'mountain-high-chp-snapshot-v1';
 const minute = 60_000;
 const maxAge = 20 * minute;

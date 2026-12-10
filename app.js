@@ -1,13 +1,13 @@
-import {loadDashboard, refreshDashboard, refreshDriveForecast, refreshRoadLayers} from './page-data.js?v=14';
+import {loadDashboard, refreshDashboard, refreshDriveForecast, refreshRoadLayers} from './page-data.js?v=15';
 import {bestSnow, dateKey, forecastLength, localDays, quant, valid} from './forecast.js?v=10';
 import {renderRouteTowns} from './route-towns-view.js?v=14';
 import {bindRoadMap, roadMap} from './road-map.js?v=7';
 import {roadDirection, roadEventText, roadLocation, roadSource} from './road-locale.js';
 import {reverseSegments} from './return-route.js';
-import {chpSegments,chpSnapshot,segmentKey} from './chp-snapshot.js';
+import {chpSegments,chpSnapshot,segmentKey} from './chp-snapshot.js?v=2';
 import {driveForecastMaxAge,driveOutlook,todayDriveWindow} from './drive-weather.js?v=14';
 import {renderDriveWeather} from './drive-weather-view.js?v=14';
-import {profile as itinerary} from './itinerary.js';
+import {profile as itinerary} from './itinerary.js?v=2';
 
 const $ = id => document.getElementById(id);
 const h = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -97,12 +97,49 @@ function eventRow(event, includeDescription=false) {
     event.noticeUrl ? link(tr('Caltrans 官方原文','Original Caltrans notice'),event.noticeUrl) : '',
     event.checkpointUrl ? link(tr('QuickMap 检查点','QuickMap checkpoint'),event.checkpointUrl) : ''].filter(Boolean);
   const kind = fromChp && event.kind === 'accident' ? tr('路况事件','Road incident') : eventKinds()[event.kind];
-  const label = [kind,event.highway,title,event.level,direction].filter(Boolean).join(' · ');
+  const label = [kind,event.connector ? connectorMovement(event) : event.highway,title,event.level,event.connector ? '' : direction].filter(Boolean).join(' · ');
   const hasDescription = description && description !== title;
   const originalOnly = !fromChp && language === 'zh' && hasDescription && description === event.description && /[a-z]/i.test(description) && !/\p{Script=Han}/u.test(description);
   const original = language === 'zh' && includeDescription && (originalOnly || title !== (event.title ?? '') || description !== (event.description ?? '') || direction !== (event.direction ?? ''))
     ? `<details><summary>查看英文原文</summary><p lang="en">${h([event.title,event.direction,event.description === event.title ? '' : event.description].filter(Boolean).join(' · '))}</p></details>` : '';
   return `<li class="road-event${event.kind==='closure'?' road-closure':event.kind==='accident'?' road-incident':''}"><strong>${h(label)}${valid(event.snowfall)?` · ${amount(event.snowfall,'snow')}`:''}</strong>${includeDescription && hasDescription && !originalOnly ? `<p>${h(description)}</p>` : ''}${original}${parts.length?`<small>${parts.join(' · ')}</small>`:''}</li>`;
+}
+
+function connectorMovement(event) {
+  return [[event.highway,event.direction],[event.connectorHighway,event.connectorDirection]]
+    .filter(([highway])=>highway).map(([highway,direction])=>[highway,roadDirection(direction,language)].filter(Boolean).join(' ')).join(' → ');
+}
+
+function scheduledConnectors(events, now) {
+  const planned = new Map();
+  for (const event of events) {
+    if (event.kind !== 'closure' || event.connector !== true || event.active !== false || event.roadClear) continue;
+    const start = Date.parse(event.startsAt), end = Date.parse(event.endsAt);
+    if (start > now+24*60*60_000 || !(end > start && end > now)) continue;
+    planned.set(event.id ?? JSON.stringify([event.highway,event.title,start,end]),{event,start,end});
+  }
+  return [...planned.values()].sort((a,b)=>a.start-b.start);
+}
+
+const reportedEvents = snapshot => stale(snapshot,.75)
+  ? [] : (snapshot?.data?.segments ?? []).flatMap(segment=>segment.events ?? []);
+
+function connectorSchedule(events, headingTag='h3') {
+  const now = Date.now();
+  const planned = scheduledConnectors(events,now);
+  if (!planned.length) return '';
+  const rows = planned.map(({event,start})=>{
+    const {title,description} = roadEventText(event,language);
+    const status = start <= now
+      ? tr('计划时段已开始，现场是否封闭待核对','Scheduled window has started. Closure on site is unconfirmed.')
+      : tr('计划封闭','Scheduled closure');
+    const notice = event.sourceUrl || event.noticeUrl;
+    const sourceTime = timeLabel(event.updatedAt);
+    const source = [notice && link(tr('Caltrans 官方记录','Official Caltrans record'),notice),event.recordId && h(event.recordId),
+      sourceTime && `${tr('更新','Updated')} ${sourceTime}`].filter(Boolean).join(' · ');
+    return `<li class="road-event"><strong>${h(connectorMovement(event) || title)}</strong>${description && description!==title?`<p>${h(description)}</p>`:''}<p><span class="badge warn">${status}</span></p><small>${timeLabel(event.startsAt)} – ${timeLabel(event.endsAt)}${source?` · ${source}`:''}</small></li>`;
+  });
+  return `<div class="panel" data-connector-schedule><${headingTag}>${tr('连接匝道计划全封闭','Scheduled full connector closures')}</${headingTag}><ul class="road-events">${rows.join('')}</ul></div>`;
 }
 
 function renderHeader() {
@@ -224,6 +261,7 @@ function renderRoadCard(segment) {
   return `<article class="panel route-card"><h3>${h(segmentName(segment))}</h3>
     ${segment.direction?`<p class="muted">${h(roadDirection(segment.direction,language))}</p>`:''}
     ${critical.length?`<div class="road-critical"><h4>${tr('当前关键通报','Current alerts')}</h4><ul class="road-events">${primary}${checks}</ul></div>`:''}
+    ${connectorSchedule(segment.events ?? [],'h4')}
     ${work.length?`<details><summary>${tr('施工','Roadwork')} · ${work.length}</summary><ul class="road-events">${work.map(event=>eventRow(event,true)).join('')}</ul></details>`:''}
     ${cameras.length?`<details><summary>${tr('沿途摄像头','Road cameras')} · ${cameras.length}</summary><ul class="camera-list">${cameras.map(camera=>`<li>${cameraLink(camera)}${camera.updatedAt?` <small>· ${timeLabel(camera.updatedAt)}</small>`:''}</li>`).join('')}</ul></details>`:''}
     <p class="muted source-line">${official.join(' · ')}</p>
@@ -263,7 +301,7 @@ function renderReturnOverview(segments, snapshot, chpLayer) {
     const detail = kind==='restriction'
       ? [display.direction,tr(`${count} 个检查点`,`${count} checkpoint${count===1?'':'s'}`)].filter(Boolean).join(' · ')
       : display.description.replace(/^\s*[A-Z][a-z]{2}\s+\d{1,2}\s+\d{4}\s+\d{1,2}:\d{2}\s*[AP]M\s*·\s*/i,'');
-    const title = [segment.highway,kind==='restriction' ? event.level || display.title : display.title].filter(Boolean).join(' · ');
+    const title = [event.connector ? connectorMovement(event) : segment.highway,kind==='restriction' ? event.level || display.title : display.title].filter(Boolean).join(' · ');
     const isChp = /^CHP\b/i.test(event.source ?? '');
     const source = link(isChp?tr('CHP 原文','CHP report'):tr('Caltrans 原文','Caltrans report'),event.noticeUrl || event.sourceUrl);
     const stamp = timeLabel(event.verifiedAt ?? event.checkedAt ?? event.updatedAt);
@@ -275,7 +313,7 @@ function renderReturnOverview(segments, snapshot, chpLayer) {
     !currentRoad || snapshot.error ? tr('Caltrans 路况待核对','Caltrans conditions not verified') : '',
     chpLayer.stale ? tr('CHP 通报待核对','CHP reports not verified') : '',
   ].filter(Boolean).join(' · ');
-  $('returnOverview').innerHTML = `<div><h1>${tr('回程摘要','Return summary')}</h1><p class="trip-line">${h(tripLine(true))}</p></div>${rows.length?`<ul class="return-alerts" aria-label="${tr('回程关键通报','Current return alerts')}">${rows.join('')}</ul>`:''}${coverage?`<p class="muted source-line">${coverage}</p>`:''}`;
+  $('returnOverview').innerHTML = `<div><h1>${tr('回程摘要','Return summary')}</h1><p class="trip-line">${h(tripLine(true))}</p></div>${rows.length?`<ul class="return-alerts" aria-label="${tr('回程关键通报','Current return alerts')}">${rows.join('')}</ul>`:''}${connectorSchedule(reportedEvents(snapshot),'h2')}${coverage?`<p class="muted source-line">${coverage}</p>`:''}`;
 }
 
 function renderRoads() {
@@ -311,9 +349,9 @@ function renderRoads() {
   const map = roadMap(configured,segments,language);
   const roadsHeading = returning ? '' : heading(tr('去程路况','Outbound roads'));
   const scope = returning
-    ? tr('回程从 West Resort 入口沿 CA‑2 东行经 Wrightwood，转 CA‑138 东行、I‑15 南行和 I‑10 西行至酒店附近。只监控已核实的主干公路。Caltrans 公路通报覆盖全线。','From the West Resort entrance, the return route follows CA‑2 east through Wrightwood, then CA‑138 east, I‑15 south and I‑10 west to the hotel area. Monitoring covers verified mainlines. Caltrans highway bulletins cover the full highway.')
-    : tr('去程从酒店附近的 I‑10 东行入口开始，经 I‑15 北行、CA‑138 西行和 CA‑2 西行穿过 Wrightwood，至 West Resort 入口。只监控已核实的主干公路。Caltrans 公路通报覆盖全线。','Outbound monitoring follows I‑10 east from the hotel area, I‑15 north, CA‑138 west and CA‑2 west through Wrightwood to the West Resort entrance. Monitoring covers verified mainlines. Caltrans highway bulletins cover the full highway.');
-  root.innerHTML = `${roadsHeading}<div class="panel">${map}</div><div id="${returning?'returnMapRoadCard':'mapRoadCard'}" class="map-road-card" role="region" aria-label="${h(tr('所选路段','Selected segment'))}" tabindex="-1" hidden></div>${segments.length?`<details class="panel public-road-list"><summary>${tr('全部监控路段','All monitored segments')} <span>${segments.length}</span></summary>${segments.map(renderRoadCard).join('')}</details>`:empty(tr('暂无监控路段','No monitored segments are available'))}${roadSources(snapshot,chpLayer)}<p class="muted source-line">${h(scope)}</p>`;
+    ? tr('回程监控 West Resort 入口至酒店附近的已核实主干公路，经 CA‑2 东行、CA‑138 东行、I‑15 南行和 I‑10 西行，也涵盖 I‑15 南行转 I‑10 西行的连接匝道。Caltrans 公路通报覆盖全线。','Return monitoring follows verified mainlines from the West Resort entrance toward the hotel via CA‑2 east, CA‑138 east, I‑15 south and I‑10 west, including the I‑15 south to I‑10 west connector. Caltrans bulletins cover the full highway.')
+    : tr('去程监控酒店附近至 West Resort 入口的已核实主干公路，经 I‑10 东行、I‑15 北行、CA‑138 西行和 CA‑2 西行，也涵盖 I‑10 东行转 I‑15 北行的连接匝道。Caltrans 公路通报覆盖全线。','Outbound monitoring follows verified mainlines from the hotel area to the West Resort entrance via I‑10 east, I‑15 north, CA‑138 west and CA‑2 west, including the I‑10 east to I‑15 north connector. Caltrans bulletins cover the full highway.');
+  root.innerHTML = `${roadsHeading}${returning?'':connectorSchedule(reportedEvents(snapshot))}<div class="panel">${map}</div><div id="${returning?'returnMapRoadCard':'mapRoadCard'}" class="map-road-card" role="region" aria-label="${h(tr('所选路段','Selected segment'))}" tabindex="-1" hidden></div>${segments.length?`<details class="panel public-road-list"><summary>${tr('全部监控路段','All monitored segments')} <span>${segments.length}</span></summary>${segments.map(renderRoadCard).join('')}</details>`:empty(tr('暂无监控路段','No monitored segments are available'))}${roadSources(snapshot,chpLayer)}<p class="muted source-line">${h(scope)}</p>`;
   const card = root.querySelector('.map-road-card');
   const select = index => {
     selectedRoad[id] = index;
@@ -393,7 +431,9 @@ function freshness() {
   ].map(stamp=>now-Date.parse(stamp)>driveForecastMaxAge).join(',');
   const driveRetryWaiting = now < Date.parse(state?.routeTowns?.retryAt);
   const today = location.hash==='#weather' ? todayDriveWindow(now,zone()) : null;
-  return [stale(state?.roads,.75),stale(state?.returnRoads,.75),chpSnapshot().stale,driveStale,driveRetryWaiting,today?.date,today?.phase].join('/');
+  const road = roadView==='return-roads' ? state?.returnRoads : state?.roads;
+  const schedule = scheduledConnectors(reportedEvents(road),now).map(({start,end})=>[start,end,start<=now].join(':')).join(',');
+  return [stale(state?.roads,.75),stale(state?.returnRoads,.75),chpSnapshot().stale,driveStale,driveRetryWaiting,today?.date,today?.phase,schedule].join('/');
 }
 
 function render() {

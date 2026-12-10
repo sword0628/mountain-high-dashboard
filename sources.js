@@ -272,6 +272,12 @@ function caltransChecks(segment, items, line, sourceUrl) {
   });
 }
 
+function matchesConnector(target, closure, exit, start, end) {
+  return !!target && /^connector$/i.test(closure.facility || '')
+    && sameRoad(target.highway,exit?.endLocationName) && directions(exit?.endDirection)?.includes(target.direction)
+    && pointOk(start) && pointOk(end) && distance(start,point(...target.start)) < 0.15 && distance(end,point(...target.end)) < 0.15;
+}
+
 function caltransClosures(segment, items, line, sourceUrl) {
   const now = Date.now();
   return items.flatMap(({lcs: row}) => {
@@ -282,19 +288,23 @@ function caltransClosures(segment, items, line, sourceUrl) {
     if (!match.relevant) return [];
     const startPoint = point(a.beginLatitude, a.beginLongitude);
     const endPoint = point(b?.endLatitude, b?.endLongitude);
+    const target = segment.connectors?.[segment.direction];
+    const connector = match.primary && matchesConnector(target,c,b,startPoint,endPoint);
     const postmile = tidyCounty(a.beginCounty) === tidyCounty(b?.endCounty) ? b.endPostmile : a.beginPostmile;
-    if (!(match.primary && withinPostmiles(segment,a.beginCounty,a.beginPostmile,postmile)) && !nearLine(startPoint,line) && !nearLine(endPoint,line)) return [];
+    if (!connector && !(match.primary && withinPostmiles(segment,a.beginCounty,a.beginPostmile,postmile)) && !nearLine(startPoint,line) && !nearLine(endPoint,line)) return [];
     const start = epoch(c.closureTimestamp?.closureStartEpoch), end = epoch(c.closureTimestamp?.closureEndEpoch);
     if (!start || (end && Date.parse(end) <= now)) return [];
     const active = yes(c.code1097?.isCode1097) && Date.parse(start) <= now;
     const mainline = /^(mainline|freeway|conventional hwy|expressway)$/i.test(c.facility || '');
-    const kind = active && mainline && /^full$/i.test(c.typeOfClosure || '') ? 'closure' : 'construction';
+    const kind = ((active && mainline) || connector) && /^full$/i.test(c.typeOfClosure || '') ? 'closure' : 'construction';
     const beginLabel = a.beginLocationName || a.beginNearbyPlace;
     const endLabel = b?.endLocationName || b?.endNearbyPlace;
     return [{id: `lcs-${row.index}`, kind, title: `${c.typeOfClosure || '施工'} · ${c.facility || segment.highway}`,
       description: [c.typeOfWork, beginLabel, endLabel].filter(Boolean).join(' · '), start: beginLabel, end: endLabel, ...startPoint, direction,
       active, startsAt: start, endsAt: end, updatedAt: epoch(c.code1097?.code1097Timestamp?.code1097Epoch) ?? epoch(row.recordTimestamp?.recordEpoch),
-      source: 'Caltrans QuickMap · LCS', sourceUrl}];
+      source: 'Caltrans QuickMap · LCS', sourceUrl,
+      ...(connector && {connector:true, highway:segment.highway, connectorHighway:target.highway,
+        connectorDirection:target.direction, recordId:`${c.closureID}-${c.logNumber}`})}];
   });
 }
 

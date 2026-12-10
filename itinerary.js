@@ -2,6 +2,11 @@
 // https://caltrans-gis.dot.ca.gov/arcgis/rest/services/RH/RestAPI/FeatureServer/0
 // The resort publishes I-10 E, I-15 N, CA-138 W and CA-2 W as its eastern approach.
 // The Google link allows Google to recommend traffic-dependent detours.
+// Connector endpoints from the Caltrans district 8 lane closure system (latitude, longitude).
+const freewayConnectors = {
+  eastboundI10: {highway:'I-15',direction:'N',start:[34.067209,-117.552123],end:[34.072937,-117.544598]},
+  southboundI15: {highway:'I-10',direction:'W',start:[34.069372,-117.545382],end:[34.067523,-117.549671]},
+};
 export const profile = {
   "origin": "Residence Inn by Marriott Ontario Airport",
   "originShort": "Ontario Airport hotel",
@@ -29,6 +34,7 @@ export const profile = {
       "county": "SBD",
       "district": 8,
       "direction": "E",
+      "connectors": {E:freewayConnectors.eastboundI10},
       "postmileStart": "6.984",
       "postmileEnd": "9.437",
       "startLon": -117.5965285,
@@ -48,6 +54,7 @@ export const profile = {
       "county": "SBD",
       "district": 8,
       "direction": "N",
+      "connectors": {S:freewayConnectors.southboundI15},
       "postmileStart": "",
       "postmileEnd": "",
       "startLon": -117.5447087,
