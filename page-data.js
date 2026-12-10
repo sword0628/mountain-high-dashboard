@@ -1,7 +1,7 @@
 import {profile,points} from './itinerary.js?v=2';
 import {reverseSegments} from './return-route.js';
 import {routeTowns} from './route-towns.js';
-import {weather,roads,routeWeather,townsWeather,townsFallbackWeather} from './sources.js?v=15';
+import {weather,roads,routeWeather,townsWeather,townsFallbackWeather} from './sources.js?v=16';
 import {MIN,HOUR,fresh,tripVerdict} from './logic.js?v=6';
 import {chpSegments,chpSnapshot,refreshChpSnapshot,segmentKey} from './chp-snapshot.js?v=2';
 import {driveDisplayDates,driveForecastMaxAge,hasCompleteDriveDate,upcomingDriveDates} from './drive-weather.js?v=14';
@@ -107,7 +107,13 @@ async function updateSnapshot(key,now,feedCache){
   if(now<Date.parse(previous?.retryAt))return false;
   try {
     const data=await loaders[key](feedCache);
-    snapshots[key]={savedAt:new Date().toISOString(),data};
+    const next={savedAt:new Date().toISOString(),data};
+    if (data.rateLimit) {
+      const preserve=previous?.data?.source==='Open-Meteo';
+      snapshots[key]={...(preserve?previous:next),...fetchFailure(previous,data.rateLimit)};
+      return !preserve;
+    }
+    snapshots[key]=next;
     return true;
   } catch(error){
     snapshots[key]={...previous,...fetchFailure(previous,error)};
@@ -139,7 +145,7 @@ export function loadDashboard(){
   const roadsReady=outboundChp&&returnChpReady&&[road,returnRoad].every(snapshot=>snapshot?.data&&!snapshot.stale&&!snapshot.error
     && snapshot.data.segments.length===route.segments.length&&snapshot.data.segments.every(({coverage})=>
       ['closures','chainControls','cameras'].every(feed=>coverage?.[feed]==='available')));
-  const partial=Boolean(updatedAt)&&(!roadsReady||![...weatherSnapshots,forecasts].every(v=>v?.data&&!v.stale)||!!forecasts?.error||!hasPrimaryTownForecast(forecasts?.data));
+  const partial=Boolean(updatedAt)&&(!roadsReady||![...weatherSnapshots,forecasts].every(v=>v?.data&&!v.stale&&!v.error)||!hasPrimaryTownForecast(forecasts?.data));
   return {profile,roads:road,returnRoads:returnRoad,chp,routeWeather:routeForecast,routeTowns:{...forecasts,places},weather:pointForecasts,
     verdict:tripVerdict(profile,road,routeForecast,now,outboundChp,chp.data?.fetchedAt),
     refreshStatus:{status:updatedAt?partial?'partial':'live':'unavailable',partial,updatedAt}};
@@ -181,7 +187,7 @@ export function refreshDriveForecast(){
     && now - Date.parse(forecast?.savedAt) <= driveForecastMaxAge
     && forecast?.data?.towns?.some(town=>town.mornings?.some(morning=>morning.date===lastDate));
   const weatherRefreshes = weatherPoints.filter(key=>
-    !fresh(snapshots[key],'weather',now) || snapshots[key]?.data?.forecastDaysRequested!==forecastLength);
+    !fresh(snapshots[key],'weather',now) || snapshots[key]?.error || snapshots[key]?.data?.forecastDaysRequested!==forecastLength);
   activeDriveRefresh = (async()=>{
     await Promise.all([
       driveReady ? null : update('towns',now),

@@ -102,7 +102,7 @@ export async function weather(place) {
   const snowRatio = fulfilled(ratio);
   const warnings = [];
   const discrepancies = [];
-  if (main.status === 'rejected' && (!official || main.reason?.status === 429)) throw main.reason;
+  if (main.status === 'rejected' && !official) throw main.reason;
   const result = main.status === 'fulfilled' ? main.value[0] : officialHourly(official);
   if (main.status === 'rejected') warnings.push('Open-Meteo 暂不可用，当前为 NWS 网格预报。NWS 降雪量按 6 小时发布，逐小时降雪暂缺。');
   if (official) {
@@ -136,7 +136,9 @@ export async function weather(place) {
   } else {
     warnings.push('该点当前暂无 NWS 雪水比。');
   }
-  return {...result, forecastDaysRequested: forecastDayLimit,
+  const rateLimit = main.status === 'rejected' && main.reason?.status === 429
+    ? {retryAfterMs:Number(main.reason.retryAfterMs) || 0} : undefined;
+  return {...result, forecastDaysRequested: forecastDayLimit, rateLimit,
     nws: official && {source: official.source, sourceUrl: official.sourceUrl, updatedAt: official.updatedAt, fetchedAt: official.fetchedAt},
     snowRatioSource: snowRatio && {source: snowRatio.source, sourceUrl: snowRatio.sourceUrl, updatedAt: snowRatio.updatedAt, fetchedAt: snowRatio.fetchedAt}, discrepancies, warnings};
 }

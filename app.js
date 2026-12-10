@@ -1,4 +1,4 @@
-import {loadDashboard, refreshDashboard, refreshDriveForecast, refreshRoadLayers} from './page-data.js?v=15';
+import {loadDashboard, refreshDashboard, refreshDriveForecast, refreshRoadLayers} from './page-data.js?v=16';
 import {bestSnow, dateKey, forecastLength, localDays, quant, valid} from './forecast.js?v=10';
 import {renderRouteTowns} from './route-towns-view.js?v=14';
 import {bindRoadMap, roadMap} from './road-map.js?v=7';
@@ -24,6 +24,8 @@ let imperial = readPref('mountain-high-units','metric') === 'imperial';
 let state = null;
 let busy = false;
 let loadFailed = false;
+let weatherRequested = false;
+let weatherRefresh;
 let triedRefresh = false;
 let lastRefreshStarted = 0;
 let renderedFreshness = '';
@@ -382,6 +384,7 @@ function forecastDays(id) {
 function renderWeather() {
   const root = $('weather');
   const expanded = ['.drive-weather-town-list','.drive-weather-guidance'].filter(selector=>root.querySelector(selector)?.open);
+  const weatherPending = !weatherRequested || !!weatherRefresh;
   const snapshot = state?.weather?.[point];
   const forecast = forecastDays(point);
   const data = snapshot?.data;
@@ -390,18 +393,20 @@ function renderWeather() {
   const points = weatherPoints.map(id=>{
     const view = state?.weather?.[id];
     const row = view?.data?.hourly?.find(item=>Date.parse(item.time)>=Date.now());
-    return `<button type="button" class="panel card weather-point public-forecast-point" data-forecast-point="${id}" aria-pressed="${id===point}"><span>${pointName(id)}</span><strong>${amount(row?.temp,'temp')}</strong><small>${row ? `${tr('体感','Feels like')} ${amount(row.feels,'temp')} · ${timeLabel(row.time,{hour:'2-digit',minute:'2-digit'})}` : h(mdash())}${view?.data && stale(view,26) ? ` · ${tr('旧快照','Stale')}` : ''}</small></button>`;
+    return `<button type="button" class="panel card weather-point public-forecast-point" data-forecast-point="${id}" aria-pressed="${id===point}"><span>${pointName(id)}</span><strong>${row || !weatherPending ? amount(row?.temp,'temp') : '—'}</strong><small>${row ? `${tr('体感','Feels like')} ${amount(row.feels,'temp')} · ${timeLabel(row.time,{hour:'2-digit',minute:'2-digit'})}` : h(weatherPending?tr('加载中…','Loading…'):mdash())}${view?.data && stale(view,26) ? ` · ${tr('旧快照','Stale')}` : ''}</small></button>`;
   }).join('');
   const forecastTable = data ? table([tr('日期','Day'),tr('最高','High'),tr('最低','Low'),tr('最高体感','Feels high'),tr('最低体感','Feels low'),tr('降雪','Snow'),tr('最大风速','Max wind')],
-    forecast.map(day=>[`<button type="button" class="text-button public-forecast-day" data-forecast-day="${day.date}">${dayLabel(day.date)}</button>${day===best?` <span class="badge">${tr('降雪最多','Most snow')}</span>`:''}`,amount(day.hi,'temp',true),amount(day.lo,'temp',true),amount(day.feelsHi,'temp',true),amount(day.feelsLo,'temp',true),amount(day.snow,'snow',true),amount(day.wind,'wind',true)])) : empty(tr('该点暂无预报。','No forecast is available for this point.'));
+    forecast.map(day=>[`<button type="button" class="text-button public-forecast-day" data-forecast-day="${day.date}">${dayLabel(day.date)}</button>${day===best?` <span class="badge">${tr('降雪最多','Most snow')}</span>`:''}`,amount(day.hi,'temp',true),amount(day.lo,'temp',true),amount(day.feelsHi,'temp',true),amount(day.feelsLo,'temp',true),amount(day.snow,'snow',true),amount(day.wind,'wind',true)])) : empty(weatherPending?tr('正在加载预报…','Loading the forecast…'):tr('该点暂无预报。','No forecast is available for this point.'));
   const discrepancies = (data?.discrepancies ?? []).map(item=>`<li>${timeLabel(item.start)} – ${timeLabel(item.end)} · ${link('NWS',item.sourceUrl)} ${amount(item.nws,'snow')} (${timeLabel(item.updatedAt) || h(mdash())}) · ${link('Open-Meteo',item.otherSourceUrl)} ${amount(item.openMeteo,'snow')} (${timeLabel(item.otherUpdatedAt) || h(mdash())})</li>`);
   const townSnapshot = state?.routeTowns;
   const now = Date.now();
   const timeZone = zone();
   const townView = townSnapshot && renderRouteTowns({...townSnapshot,stale:stale(townSnapshot,26)},{language,imperial,timeZone,now});
   const {official = {}} = profile();
-  const driveView = renderDriveWeather(driveOutlook(townSnapshot,state?.routeWeather,{timeZone,now}),
-    {language,imperial,selectedDate:selectedDriveDate,timeZone,now,nwsForecastUrl:official.weather});
+  const driveView = weatherPending&&!townSnapshot?.data&&!townSnapshot?.error
+    ? `<section class="panel" role="status"><h3>${tr('早晨驾驶展望','Morning driving outlook')}</h3><p>${tr('正在加载沿途预报…','Loading forecasts along the route…')}</p></section>`
+    : renderDriveWeather(driveOutlook(townSnapshot,state?.routeWeather,{timeZone,now}),
+      {language,imperial,selectedDate:selectedDriveDate,timeZone,now,nwsForecastUrl:official.weather});
   const resortLinks = [
     [tr('雪场官方摄像头','Official resort webcams'),official.webcams],
     [tr('雪况报告','Official snow report'),official.snowReport],
@@ -430,7 +435,7 @@ function freshness() {
     ...(forecast?.fallback?.nwsTowns ?? []).map(town=>town.fetchedAt),
   ].map(stamp=>now-Date.parse(stamp)>driveForecastMaxAge).join(',');
   const driveRetryWaiting = now < Date.parse(state?.routeTowns?.retryAt);
-  const today = location.hash==='#weather' ? todayDriveWindow(now,zone()) : null;
+  const today = weatherRequested ? todayDriveWindow(now,zone()) : null;
   const road = roadView==='return-roads' ? state?.returnRoads : state?.roads;
   const schedule = scheduledConnectors(reportedEvents(road),now).map(({start,end})=>[start,end,start<=now].join(':')).join(',');
   return [stale(state?.roads,.75),stale(state?.returnRoads,.75),chpSnapshot().stale,driveStale,driveRetryWaiting,today?.date,today?.phase,schedule].join('/');
@@ -444,6 +449,20 @@ function render() {
   renderedFreshness = freshness();
 }
 
+function ensureWeather() {
+  if (weatherRefresh) return weatherRefresh;
+  weatherRequested = true;
+  weatherRefresh = refreshDriveForecast().catch(() => {
+    // An unavailable source still leaves the saved snapshots available to the renderer.
+  }).finally(() => {
+    weatherRefresh = undefined;
+    state = loadDashboard();
+    render();
+  });
+  renderWeather();
+  return weatherRefresh;
+}
+
 async function update(manual=false) {
   if (busy) return;
   busy = true;
@@ -455,16 +474,14 @@ async function update(manual=false) {
       state = loadDashboard();
       render();
     }
-    const [next] = await Promise.all([
-      manual ? refreshDashboard() : refreshRoadLayers(),
-      !manual && location.hash==='#weather' ? refreshDriveForecast() : null,
-    ]);
+    const next = await (manual ? refreshDashboard() : refreshRoadLayers());
     if (!next || !next.profile) throw new Error('Dashboard data unavailable');
     state = manual ? next : loadDashboard();
   } catch {
     loadFailed = true;
   } finally {
     triedRefresh ||= manual;
+    weatherRequested ||= manual;
     busy = false;
     render();
   }
@@ -474,7 +491,9 @@ $('language').addEventListener('click',()=>{language = tr('en','zh');writePref('
 $('units').addEventListener('click',()=>{imperial = !imperial;writePref('mountain-high-units',imperial?'imperial':'metric');renderHeader();renderVerdict();renderWeather();});
 $('refresh').addEventListener('click',()=>update(true));
 document.addEventListener('visibilitychange',()=>{
-  if (!document.hidden && Date.now()-lastRefreshStarted>180_000) void update();
+  if (document.hidden || Date.now()-lastRefreshStarted<=180_000) return;
+  void update();
+  if (weatherRequested) void ensureWeather();
 });
 setInterval(()=>{
   if (!document.hidden && !busy && state && renderedFreshness!==freshness()) {
@@ -496,11 +515,8 @@ function syncRoadView() {
   requestAnimationFrame(scrollToRoadView);
 }
 window.addEventListener('hashchange',syncRoadView);
-window.addEventListener('hashchange',async ()=>{
-  if (location.hash!=='#weather') return;
-  await refreshDriveForecast();
-  state = loadDashboard();
-  render();
+window.addEventListener('hashchange',()=>{
+  if (location.hash==='#weather') void ensureWeather();
 });
 $('sectionNav').addEventListener('click',event=>{
   const anchor = event.target.closest('a');
@@ -547,3 +563,12 @@ update().then(()=>{
   if (location.hash==='#weather') $('weather').scrollIntoView();
   else scrollToRoadView();
 });
+if (location.hash==='#weather' || !('IntersectionObserver' in window)) void ensureWeather();
+else {
+  const weatherObserver = new IntersectionObserver(entries=>{
+    if (!entries.some(entry=>entry.isIntersecting)) return;
+    weatherObserver.disconnect();
+    if (!weatherRequested) void ensureWeather();
+  },{rootMargin:'0px 0px 240px 0px'});
+  weatherObserver.observe($('weather'));
+}
